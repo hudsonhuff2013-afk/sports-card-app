@@ -1,10 +1,16 @@
 import "dotenv/config";
+import dns from "dns";
 import express from "express";
 import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
 import { mkdir } from "fs/promises";
 import cardsRouter from "./routes/cards.js";
+
+// Some hosts (e.g. Render's free tier) advertise IPv6 but can't actually
+// route it, so outbound requests to IPv6-enabled hosts like api.anthropic.com
+// fail instantly. Prefer IPv4 so those connections actually go through.
+dns.setDefaultResultOrder("ipv4first");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // DATA_DIR lets a deployment point this at a persistent volume; defaults to
