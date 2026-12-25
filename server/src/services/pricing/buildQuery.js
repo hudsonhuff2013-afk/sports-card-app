@@ -7,6 +7,21 @@ function normalizeYearForSearch(year) {
   return match ? match[0] : year ?? "";
 }
 
+// The AI identifier is supposed to keep `parallel` a short tag ("Orange /25"),
+// but sometimes writes a full descriptive sentence instead (e.g. "Roundball
+// Remnants insert, Orange /25 (serial appears to be 20/25)"). Feeding that
+// whole sentence into full-text search can return zero matches -- extra
+// noise words like "insert" or "serial" narrow an AND-style search to
+// nothing -- even when real sold comps for this exact parallel exist. Pull
+// out just the print run and the word (usually a color) right before it.
+function cleanParallelForSearch(parallel) {
+  if (!parallel) return "";
+  const match = /([A-Za-z]+)?\s*\/\s*(\d{1,4})/.exec(parallel);
+  if (!match) return parallel.split(/\s+/).slice(0, 3).join(" ");
+  const [, word, printRun] = match;
+  return word ? `${word} /${printRun}` : `/${printRun}`;
+}
+
 // Note: "patch"/"relic" is deliberately NOT injected as a search term here,
 // even when card.isRelic is true. Real listings are titled inconsistently
 // ("Patch", "Jersey", "Relic", "Swatch", "MEM"...), so adding a literal word
@@ -20,7 +35,7 @@ export function buildSearchQuery(card) {
     card.setName,
     card.playerName,
     card.cardNumber,
-    card.parallel,
+    cleanParallelForSearch(card.parallel),
     card.isRookie ? "RC" : "",
     card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",

@@ -8,7 +8,7 @@ export const CARD_FIELDS = [
   { name: "brand", type: "string", description: "e.g. Topps, Panini, Upper Deck" },
   { name: "setName", type: "string", description: "e.g. Chrome, Prizm, Select" },
   { name: "cardNumber", type: "string", description: "e.g. #150, RC-12" },
-  { name: "parallel", type: "string", description: "Parallel/insert/variant, e.g. Refractor, Gold /50, Silver Prizm. Empty string if base card." },
+  { name: "parallel", type: "string", description: "Parallel/insert/variant, as a SHORT tag only (e.g. 'Refractor', 'Gold /50', 'Orange /25') -- never a full sentence or description. Empty string if base card. Put any uncertainty about it (hard-to-read serial number, guessed color, etc.) in notes instead." },
   { name: "isRookie", type: "boolean", description: "" },
   { name: "isAutograph", type: "boolean", description: "" },
   { name: "isRelic", type: "boolean", description: "True if the card has a patch/jersey/relic swatch piece." },

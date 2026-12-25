@@ -173,8 +173,17 @@ export async function getTheCardApiPriceEstimate(card) {
 
   const exactQuery = buildSearchQuery(card);
   const exactComps = applyFilters(await fetchSales(exactQuery, apiKey), card);
-  if (exactComps.length > 0) {
-    return summarize(exactComps, exactQuery, "exact");
+  // "Exact" must mean exact: if this card has a known print run, a comp has
+  // to match that same print run to count. Without this, a /99 sale could
+  // get averaged in at face value (no rarity scaling -- that only happens in
+  // the broader "set" tier below) under the "exact" label, silently passing
+  // off a different parallel's price as this card's own.
+  const cardPrintRun = extractPrintRun(card.parallel);
+  const exactMatchedComps = cardPrintRun
+    ? exactComps.filter((c) => extractPrintRun(c.title) === cardPrintRun)
+    : exactComps;
+  if (exactMatchedComps.length > 0) {
+    return summarize(exactMatchedComps, exactQuery, "exact");
   }
 
   const setQuery = buildSetSearchQuery(card);
