@@ -57,7 +57,18 @@ router.post("/cards/identify", upload.single("photo"), async (req, res, next) =>
       });
       res.json({ identified, photoFilename: req.file.filename });
     } catch (identifyErr) {
-      res.json({ identified: null, photoFilename: req.file.filename, identifyError: identifyErr.message });
+      console.error("Identify error:", identifyErr);
+      res.json({
+        identified: null,
+        photoFilename: req.file.filename,
+        identifyError: identifyErr.message,
+        identifyErrorDebug: {
+          code: identifyErr.code,
+          cause: identifyErr.cause
+            ? { message: identifyErr.cause.message, code: identifyErr.cause.code, errno: identifyErr.cause.errno }
+            : null,
+        },
+      });
     }
   } catch (err) {
     next(err);
