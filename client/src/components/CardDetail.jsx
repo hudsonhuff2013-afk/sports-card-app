@@ -39,6 +39,13 @@ export default function CardDetail() {
     <div className="detail-grid">
       <div>
         <img src={`/uploads/${card.photoFilename}`} alt={card.playerName} />
+        {card.photoBackFilename && (
+          <img
+            src={`/uploads/${card.photoBackFilename}`}
+            alt={`${card.playerName} back`}
+            style={{ marginTop: 10 }}
+          />
+        )}
         <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
           <button className="btn secondary" disabled={refreshing} onClick={handleRefresh}>
             {refreshing ? "Refreshing…" : "Refresh Price"}

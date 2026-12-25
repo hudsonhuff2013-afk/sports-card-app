@@ -18,7 +18,7 @@ export function isGeminiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-export async function identifyWithGemini({ base64, mediaType }) {
+export async function identifyWithGemini({ images }) {
   const apiKey = process.env.GEMINI_API_KEY;
   const res = await fetch(`${API_URL}?key=${apiKey}`, {
     method: "POST",
@@ -28,7 +28,7 @@ export async function identifyWithGemini({ base64, mediaType }) {
         {
           role: "user",
           parts: [
-            { inlineData: { mimeType: mediaType, data: base64 } },
+            ...images.map(({ base64, mediaType }) => ({ inlineData: { mimeType: mediaType, data: base64 } })),
             { text: IDENTIFY_PROMPT },
           ],
         },

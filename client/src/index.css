@@ -104,6 +104,12 @@ label {
   gap: 14px;
 }
 
+@media (max-width: 640px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .checkbox-row {
   display: flex;
   gap: 18px;

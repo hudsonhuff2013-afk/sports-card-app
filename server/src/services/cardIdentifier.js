@@ -21,15 +21,15 @@ export function getActiveIdentifierProviderName() {
   return resolveProviderName() ?? "none";
 }
 
-export async function identifyCardFromImage({ base64, mediaType }) {
+export async function identifyCardFromImage({ images }) {
   const provider = resolveProviderName();
 
   if (provider === "gemini") {
-    return identifyWithGemini({ base64, mediaType });
+    return identifyWithGemini({ images });
   }
 
   if (provider === "anthropic") {
-    return identifyWithAnthropic({ base64, mediaType });
+    return identifyWithAnthropic({ images });
   }
 
   throw Object.assign(

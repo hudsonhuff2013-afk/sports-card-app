@@ -20,5 +20,7 @@ export const CARD_FIELDS = [
 ];
 
 export const IDENTIFY_PROMPT =
-  "This is a photo of a sports/trading card. Identify as many details as you can read from the card itself (front and/or back). " +
+  "These are photo(s) of a sports/trading card -- the front, and if a second image is given, the back. " +
+  "The back often has the set name, card number, and print run that aren't visible on the front, so use both images together. " +
+  "Identify as many details as you can read from the card. " +
   "If a field isn't visible or applicable, use an empty string (or false for booleans) rather than guessing.";

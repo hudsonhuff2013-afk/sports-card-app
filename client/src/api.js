@@ -11,9 +11,10 @@ export function getStatus() {
   return fetch("/api/status").then(handle);
 }
 
-export function identifyCard(file) {
+export function identifyCard(frontFile, backFile) {
   const formData = new FormData();
-  formData.append("photo", file);
+  formData.append("photoFront", frontFile);
+  if (backFile) formData.append("photoBack", backFile);
   return fetch("/api/cards/identify", { method: "POST", body: formData }).then(handle);
 }
 

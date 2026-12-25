@@ -39,40 +39,57 @@ router.get("/status", (_req, res) => {
   });
 });
 
-// Upload a photo and get back Claude's best-guess identification of the card.
+// Upload front/back photos and get back the identifier's best-guess details.
 // Does NOT save anything yet -- the client confirms/edits, then POSTs /api/cards.
-router.post("/cards/identify", upload.single("photo"), async (req, res, next) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: "No photo uploaded." });
-
-    // The photo is already saved to disk at this point. Even if identification
-    // below fails, we still return photoFilename so the client can fall back
-    // to manual entry instead of losing the upload.
+router.post(
+  "/cards/identify",
+  upload.fields([
+    { name: "photoFront", maxCount: 1 },
+    { name: "photoBack", maxCount: 1 },
+  ]),
+  async (req, res, next) => {
     try {
-      const fs = await import("fs/promises");
-      const buffer = await fs.readFile(req.file.path);
-      const identified = await identifyCardFromImage({
-        base64: buffer.toString("base64"),
-        mediaType: req.file.mimetype,
-      });
-      res.json({ identified, photoFilename: req.file.filename });
-    } catch (identifyErr) {
-      res.json({ identified: null, photoFilename: req.file.filename, identifyError: identifyErr.message });
+      const front = req.files?.photoFront?.[0];
+      const back = req.files?.photoBack?.[0];
+      if (!front) return res.status(400).json({ error: "No front photo uploaded." });
+
+      // The photos are already saved to disk at this point. Even if identification
+      // below fails, we still return the filenames so the client can fall back
+      // to manual entry instead of losing the upload.
+      try {
+        const fs = await import("fs/promises");
+        const images = await Promise.all(
+          [front, back].filter(Boolean).map(async (file) => ({
+            base64: (await fs.readFile(file.path)).toString("base64"),
+            mediaType: file.mimetype,
+          }))
+        );
+        const identified = await identifyCardFromImage({ images });
+        res.json({ identified, photoFilename: front.filename, photoBackFilename: back?.filename ?? null });
+      } catch (identifyErr) {
+        res.json({
+          identified: null,
+          photoFilename: front.filename,
+          photoBackFilename: back?.filename ?? null,
+          identifyError: identifyErr.message,
+        });
+      }
+    } catch (err) {
+      next(err);
     }
-  } catch (err) {
-    next(err);
   }
-});
+);
 
 // Save a confirmed card and fetch an initial price estimate for it.
 router.post("/cards", async (req, res, next) => {
   try {
-    const { photoFilename, ...fields } = req.body;
+    const { photoFilename, photoBackFilename, ...fields } = req.body;
     if (!photoFilename) return res.status(400).json({ error: "photoFilename is required." });
 
     const card = {
       id: nanoid(),
       photoFilename,
+      photoBackFilename: photoBackFilename || null,
       sport: fields.sport ?? "",
       playerName: fields.playerName ?? "",
       year: fields.year ?? "",

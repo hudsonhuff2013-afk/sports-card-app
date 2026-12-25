@@ -21,7 +21,7 @@ export function isAnthropicConfigured() {
   return Boolean(anthropic);
 }
 
-export async function identifyWithAnthropic({ base64, mediaType }) {
+export async function identifyWithAnthropic({ images }) {
   const message = await anthropic.messages.create({
     model: "claude-sonnet-5-6",
     max_tokens: 1024,
@@ -30,7 +30,10 @@ export async function identifyWithAnthropic({ base64, mediaType }) {
       {
         role: "user",
         content: [
-          { type: "image", source: { type: "base64", media_type: mediaType, data: base64 } },
+          ...images.map(({ base64, mediaType }) => ({
+            type: "image",
+            source: { type: "base64", media_type: mediaType, data: base64 },
+          })),
           {
             type: "text",
             text: `${IDENTIFY_PROMPT} Always call the record_card_details tool with your findings.`,
