@@ -3,7 +3,7 @@ import multer from "multer";
 import path from "path";
 import { fileURLToPath } from "url";
 import { nanoid } from "nanoid";
-import { identifyCardFromImage, isIdentifierConfigured } from "../services/cardIdentifier.js";
+import { identifyCardFromImage, isIdentifierConfigured, getActiveIdentifierProviderName } from "../services/cardIdentifier.js";
 import { getPriceEstimate, getActivePricingProviderName } from "../services/pricing/index.js";
 import { getAllCards, getCardById, addCard, updateCard, deleteCard } from "../data/store.js";
 
@@ -34,6 +34,7 @@ const router = Router();
 router.get("/status", (_req, res) => {
   res.json({
     identifierConfigured: isIdentifierConfigured(),
+    identifierProvider: getActiveIdentifierProviderName(),
     pricingProvider: getActivePricingProviderName(),
   });
 });

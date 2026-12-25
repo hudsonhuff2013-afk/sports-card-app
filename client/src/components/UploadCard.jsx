@@ -103,7 +103,7 @@ export default function UploadCard() {
         <div className="card-panel">
           <img src={previewUrl} alt="Card preview" className="preview-img" />
 
-          {identifying && <p className="spinner-text">Identifying card with Claude vision…</p>}
+          {identifying && <p className="spinner-text">Identifying card…</p>}
           {error && <div className="banner warn">{error}</div>}
           {!identifying && identifyNote && <div className="banner warn">{identifyNote}</div>}
 

@@ -1,0 +1,24 @@
+// Shared field list both identifier providers (Claude, Gemini) fill in from
+// a card photo. Keeping one definition means adding a field only needs to
+// happen in one place, and the two providers can't quietly drift apart.
+export const CARD_FIELDS = [
+  { name: "sport", type: "string", description: "e.g. Baseball, Basketball, Football, Hockey, Soccer, Pokemon/TCG" },
+  { name: "playerName", type: "string", description: "" },
+  { name: "year", type: "string", description: "Card year, e.g. 2023" },
+  { name: "brand", type: "string", description: "e.g. Topps, Panini, Upper Deck" },
+  { name: "setName", type: "string", description: "e.g. Chrome, Prizm, Select" },
+  { name: "cardNumber", type: "string", description: "e.g. #150, RC-12" },
+  { name: "parallel", type: "string", description: "Parallel/insert/variant, e.g. Refractor, Gold /50, Silver Prizm. Empty string if base card." },
+  { name: "isRookie", type: "boolean", description: "" },
+  { name: "isAutograph", type: "boolean", description: "" },
+  { name: "isRelic", type: "boolean", description: "True if the card has a patch/jersey/relic swatch piece." },
+  { name: "isGraded", type: "boolean", description: "" },
+  { name: "gradingCompany", type: "string", description: "e.g. PSA, BGS, SGC. Empty string if ungraded." },
+  { name: "grade", type: "string", description: "e.g. 10, 9.5. Empty string if ungraded." },
+  { name: "confidence", type: "string", description: "high, medium, or low" },
+  { name: "notes", type: "string", description: "Anything uncertain or worth flagging to the user." },
+];
+
+export const IDENTIFY_PROMPT =
+  "This is a photo of a sports/trading card. Identify as many details as you can read from the card itself (front and/or back). " +
+  "If a field isn't visible or applicable, use an empty string (or false for booleans) rather than guessing.";
