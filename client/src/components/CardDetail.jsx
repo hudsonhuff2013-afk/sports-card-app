@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { getCard, refreshPrice, deleteCard } from "../api.js";
+import { getCard, refreshPrice, deleteCard, photoUrl } from "../api.js";
 
 export default function CardDetail() {
   const { id } = useParams();
@@ -38,10 +38,10 @@ export default function CardDetail() {
   return (
     <div className="detail-grid">
       <div>
-        <img src={`/uploads/${card.photoFilename}`} alt={card.playerName} />
+        <img src={photoUrl(card.photoFilename)} alt={card.playerName} />
         {card.photoBackFilename && (
           <img
-            src={`/uploads/${card.photoBackFilename}`}
+            src={photoUrl(card.photoBackFilename)}
             alt={`${card.playerName} back`}
             style={{ marginTop: 10 }}
           />

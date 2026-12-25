@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { listCards } from "../api.js";
+import { listCards, photoUrl } from "../api.js";
 
 export default function Collection() {
   const [cards, setCards] = useState(null);
@@ -43,7 +43,7 @@ export default function Collection() {
       <div className="card-grid">
         {cards.map((card) => (
           <Link to={`/cards/${card.id}`} key={card.id} className="card-tile">
-            <img src={`/uploads/${card.photoFilename}`} alt={card.playerName} />
+            <img src={photoUrl(card.photoFilename)} alt={card.playerName} />
             <div className="body">
               <div className="title">{card.playerName || "Unknown player"}</div>
               <div className="subtitle">

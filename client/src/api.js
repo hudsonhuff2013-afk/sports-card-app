@@ -41,3 +41,13 @@ export function refreshPrice(id) {
 export function deleteCard(id) {
   return fetch(`/api/cards/${id}`, { method: "DELETE" }).then(handle);
 }
+
+// photoFilename is a full URL (Cloudinary) or a server-relative path
+// ("/uploads/x.jpg") for newer cards; older saved cards may have a bare
+// filename instead, which still needs the /uploads/ prefix.
+export function photoUrl(photoFilename) {
+  if (!photoFilename) return "";
+  return /^https?:\/\//.test(photoFilename) || photoFilename.startsWith("/")
+    ? photoFilename
+    : `/uploads/${photoFilename}`;
+}

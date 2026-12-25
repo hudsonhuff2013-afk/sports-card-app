@@ -2,24 +2,21 @@ import { Router } from "express";
 import multer from "multer";
 import path from "path";
 import { fileURLToPath } from "url";
+import { writeFile } from "fs/promises";
 import { nanoid } from "nanoid";
 import { identifyCardFromImage, isIdentifierConfigured, getActiveIdentifierProviderName } from "../services/cardIdentifier.js";
 import { getPriceEstimate, getActivePricingProviderName } from "../services/pricing/index.js";
 import { getAllCards, getCardById, addCard, updateCard, deleteCard } from "../data/store.js";
+import { isImageStoreConfigured, uploadImage } from "../services/imageStore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOADS_DIR = path.join(__dirname, "..", "..", "uploads");
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".jpg";
-    cb(null, `${nanoid()}${ext}`);
-  },
-});
-
+// Keep uploads in memory -- when Cloudinary is configured, each file is
+// uploaded straight there and never touches local disk. Only the local-dev
+// fallback (no Cloudinary) writes it to UPLOADS_DIR.
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype.startsWith("image/")) {
@@ -28,6 +25,18 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+// Returns a permanent, directly-usable image URL/path. Cloudinary survives a
+// redeploy/restart; the local-disk fallback does not (fine for dev only).
+async function storeImage(file) {
+  if (isImageStoreConfigured()) {
+    return uploadImage(file.buffer, file.mimetype);
+  }
+  const ext = path.extname(file.originalname) || ".jpg";
+  const filename = `${nanoid()}${ext}`;
+  await writeFile(path.join(UPLOADS_DIR, filename), file.buffer);
+  return `/uploads/${filename}`;
+}
 
 const router = Router();
 
@@ -53,24 +62,23 @@ router.post(
       const back = req.files?.photoBack?.[0];
       if (!front) return res.status(400).json({ error: "No front photo uploaded." });
 
-      // The photos are already saved to disk at this point. Even if identification
-      // below fails, we still return the filenames so the client can fall back
-      // to manual entry instead of losing the upload.
+      // Store photos first so even if identification below fails, we still
+      // return the URLs/paths and the client can fall back to manual entry
+      // instead of losing the upload.
+      const photoFilename = await storeImage(front);
+      const photoBackFilename = back ? await storeImage(back) : null;
+
       try {
-        const fs = await import("fs/promises");
-        const images = await Promise.all(
-          [front, back].filter(Boolean).map(async (file) => ({
-            base64: (await fs.readFile(file.path)).toString("base64"),
-            mediaType: file.mimetype,
-          }))
-        );
+        const images = [front, back]
+          .filter(Boolean)
+          .map((file) => ({ base64: file.buffer.toString("base64"), mediaType: file.mimetype }));
         const identified = await identifyCardFromImage({ images });
-        res.json({ identified, photoFilename: front.filename, photoBackFilename: back?.filename ?? null });
+        res.json({ identified, photoFilename, photoBackFilename });
       } catch (identifyErr) {
         res.json({
           identified: null,
-          photoFilename: front.filename,
-          photoBackFilename: back?.filename ?? null,
+          photoFilename,
+          photoBackFilename,
           identifyError: identifyErr.message,
         });
       }
