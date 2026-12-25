@@ -1,0 +1,207 @@
+import { buildSearchQuery, buildSetSearchQuery, buildBroadSearchQuery } from "./buildQuery.js";
+import { ebaySoldSearchUrl } from "./ebaySoldLink.js";
+
+const BASE_URL = "https://www.thecardapi.com/api/v1/market/sales";
+const GRADING_MENTION = /\b(PSA|BGS|SGC|CSG|HGA|CGC)\s*\d/i;
+const PARALLEL_MENTION = /\b(refractor|prizm|x-?fractor|wave|mojo|shimmer|die-?cut|negative)\b/i;
+const PATCH_MENTION = /\b(patch|relic|jersey|swatch|memorabilia)\b/i;
+const AUTO_MENTION = /\b(auto(graph)?|signed|signature)\b/i;
+// Matches "45/99", bare "/99", and "#/50" alike -- titles are inconsistent
+// about including the numerator, but always include "/<print run>".
+const NUMBERED_MENTION = /\/\s*\d{1,4}\b/;
+
+export function isTheCardApiConfigured() {
+  return Boolean(process.env.THECARDAPI_KEY);
+}
+
+// Grading status massively affects price (a raw card and a PSA 10 of the
+// same card can differ by 10-100x), so comps that don't match the card's
+// grading state are filtered out before averaging. Falls back to the full
+// set if filtering would leave nothing.
+function filterByGradeMatch(comps, card) {
+  let filtered;
+  if (card.isGraded && card.gradingCompany && card.grade) {
+    const needle = `${card.gradingCompany} ${card.grade}`.toLowerCase();
+    filtered = comps.filter((c) => c.title.toLowerCase().includes(needle));
+  } else {
+    filtered = comps.filter((c) => !GRADING_MENTION.test(c.title));
+  }
+  return filtered.length > 0 ? filtered : comps;
+}
+
+// Parallels (Refractors, Prizm colors, etc.) can be worth many times the
+// base card, so if the card has no parallel noted, exclude comps that look
+// like a parallel to avoid skewing the base-card estimate upward.
+function filterByParallelMatch(comps, card) {
+  if (card.parallel) return comps;
+  const filtered = comps.filter((c) => !PARALLEL_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
+}
+
+// A relic/patch card and a plain base card of the same player/year are
+// different products with very different values -- a broadened search must
+// not let cheap base commons dilute the average for a patch card, or let
+// expensive patches inflate the estimate for a plain base card.
+function filterByPatchMatch(comps, card) {
+  const filtered = card.isRelic
+    ? comps.filter((c) => PATCH_MENTION.test(c.title))
+    : comps.filter((c) => !PATCH_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
+}
+
+// Same idea for autographs -- a signed card is typically worth far more.
+function filterByAutoMatch(comps, card) {
+  const filtered = card.isAutograph
+    ? comps.filter((c) => AUTO_MENTION.test(c.title))
+    : comps.filter((c) => !AUTO_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
+}
+
+// If the card is a numbered parallel (e.g. "/25"), a broadened search should
+// prefer other numbered-parallel sales over unnumbered base-card sales --
+// base commons of the same insert can sell for a fraction of any numbered
+// parallel, which would otherwise drag the estimate down hard. We can't
+// always match the exact print run, but matching "is numbered at all" is a
+// meaningful signal on its own.
+function filterByNumberedMatch(comps, card) {
+  const cardIsNumbered = /\d/.test(card.parallel ?? "");
+  if (!cardIsNumbered) return comps;
+  const filtered = comps.filter((c) => NUMBERED_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
+}
+
+function applyFilters(comps, card) {
+  let result = filterByGradeMatch(comps, card);
+  result = filterByParallelMatch(result, card);
+  result = filterByPatchMatch(result, card);
+  result = filterByAutoMatch(result, card);
+  result = filterByNumberedMatch(result, card);
+  return result;
+}
+
+function extractPrintRun(text) {
+  const match = /\/\s*(\d{1,4})\b/.exec(text ?? "");
+  return match ? parseInt(match[1], 10) : null;
+}
+
+// Price does NOT scale 1:1 with print run rarity -- a /25 is not simply
+// "4x rarer than /99, so 4x the price." Same-player sold-price pairs across
+// this insert are extremely noisy (ranging from an outright decrease to a
+// 6x jump for the same /99-or-/50 -> /25 move), so hype/buzz swamps rarity
+// as a price driver far more than a clean statistical curve would suggest.
+// 0.55 is calibrated against real-world collector feedback (a card show
+// floor and an explicit expected ceiling: an $80 /99 card topping out
+// around $170 at /25, not ~$290 that a near-linear exponent implied).
+const RARITY_EXPONENT = 0.55;
+
+// When comps are the same insert/set but a different (and identifiable)
+// print run than the card itself, scale each comp's real sold price by the
+// rarity curve above to approximate what the card's own print run would
+// fetch, rather than reporting a different parallel's price as-is. The
+// original sold price is preserved on each comp (never hidden) alongside
+// the scaled estimate used for averaging.
+function scaleByPrintRun(comps, card) {
+  const cardPrintRun = extractPrintRun(card.parallel);
+  if (!cardPrintRun) return comps.map((c) => ({ ...c, estimatedPrice: c.price }));
+  return comps.map((c) => {
+    const compPrintRun = extractPrintRun(c.title);
+    if (!compPrintRun || compPrintRun === cardPrintRun) {
+      return { ...c, estimatedPrice: c.price };
+    }
+    const estimatedPrice = Number(
+      (c.price * (compPrintRun / cardPrintRun) ** RARITY_EXPONENT).toFixed(2)
+    );
+    return { ...c, printRun: compPrintRun, estimatedPrice };
+  });
+}
+
+async function fetchSales(query, apiKey) {
+  const params = new URLSearchParams({ q: query, limit: "20" });
+  const res = await fetch(`${BASE_URL}?${params.toString()}`, {
+    headers: { "x-market-api-key": apiKey },
+  });
+  if (!res.ok) {
+    throw new Error(`The Card API request failed: ${res.status} ${await res.text()}`);
+  }
+  const { data: sales = [] } = await res.json();
+  return sales
+    .filter((sale) => typeof sale.price_usd === "number" || typeof sale.price === "number")
+    .map((sale) => ({
+      title: sale.title,
+      price: sale.price_usd ?? sale.price,
+      date: sale.sale_date,
+      url: sale.listing_url,
+    }));
+}
+
+const DISCLAIMERS = {
+  exact: "Based on real recent sold prices (mostly from eBay), via The Card API.",
+  set: "No sales matched this exact parallel/print-run, so this estimate is based on other copies of the same insert/set (same player, year, brand, and insert name) and may run higher or lower than this specific parallel's real value.",
+  setScaled:
+    "No sales matched this exact print run, so comps from other print runs of the same insert/player were scaled by rarity (price scales roughly inversely with print run for this product) to approximate this card's specific parallel.",
+  broad: "No sales matched this card's specific insert or set, so this estimate is based on a broader search (same player/year/brand, any set or parallel) and may not reflect this specific card's value.",
+};
+
+function summarize(comps, query, tier) {
+  const wasScaled = tier === "set" && comps.some((c) => c.printRun);
+  const prices = comps.map((c) => c.estimatedPrice ?? c.price).sort((a, b) => a - b);
+  const average = prices.reduce((a, b) => a + b, 0) / prices.length;
+  return {
+    source: "thecardapi-sold",
+    query,
+    average: Number(average.toFixed(2)),
+    low: Number(prices[0].toFixed(2)),
+    high: Number(prices[prices.length - 1].toFixed(2)),
+    comps,
+    verifyUrl: ebaySoldSearchUrl(query),
+    disclaimer: wasScaled ? DISCLAIMERS.setScaled : DISCLAIMERS[tier],
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+// Uses thecardapi.com's free tier (no credit card required) to pull real
+// completed sale prices (not just active listings) for a card, mostly
+// sourced from eBay sold transactions. Tries progressively broader searches
+// (exact card -> same insert/set, any parallel -> same player, any set) so a
+// brand-new or very low-print-run card still gets the most relevant estimate
+// available rather than silently falling back to unrelated comps.
+export async function getTheCardApiPriceEstimate(card) {
+  const apiKey = process.env.THECARDAPI_KEY;
+  if (!apiKey) {
+    throw Object.assign(new Error("THECARDAPI_KEY is not set on the server."), { statusCode: 503 });
+  }
+
+  const exactQuery = buildSearchQuery(card);
+  const exactComps = applyFilters(await fetchSales(exactQuery, apiKey), card);
+  if (exactComps.length > 0) {
+    return summarize(exactComps, exactQuery, "exact");
+  }
+
+  const setQuery = buildSetSearchQuery(card);
+  if (setQuery !== exactQuery) {
+    const setComps = applyFilters(await fetchSales(setQuery, apiKey), card);
+    if (setComps.length > 0) {
+      return summarize(scaleByPrintRun(setComps, card), setQuery, "set");
+    }
+  }
+
+  const broadQuery = buildBroadSearchQuery(card);
+  if (broadQuery !== exactQuery && broadQuery !== setQuery) {
+    const broadComps = applyFilters(await fetchSales(broadQuery, apiKey), card);
+    if (broadComps.length > 0) {
+      return summarize(broadComps, broadQuery, "broad");
+    }
+  }
+
+  return {
+    source: "thecardapi-sold",
+    query: exactQuery,
+    average: null,
+    low: null,
+    high: null,
+    comps: [],
+    verifyUrl: ebaySoldSearchUrl(exactQuery),
+    disclaimer: "No recent sold listings matched this search, even broadened. Try adjusting the card details.",
+    fetchedAt: new Date().toISOString(),
+  };
+}
