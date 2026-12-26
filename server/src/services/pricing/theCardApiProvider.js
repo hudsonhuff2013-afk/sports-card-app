@@ -6,6 +6,7 @@ import {
   buildBroadSearchQuery,
 } from "./buildQuery.js";
 import { ebaySoldSearchUrl } from "./ebaySoldLink.js";
+import { filterCompsByVisualMatch } from "./visualMatch.js";
 
 const BASE_URL = "https://www.thecardapi.com/api/v1/market/sales";
 const GRADING_MENTION = /\b(PSA|BGS|SGC|CSG|HGA|CGC)\s*\d/i;
@@ -142,6 +143,7 @@ async function fetchSales(query, apiKey) {
       price: sale.price_usd ?? sale.price ?? sale.original_price,
       date: sale.sale_date,
       url: sale.listing_url,
+      imageUrl: sale.image_url ?? sale.thumbnail_url ?? null,
     }))
     .filter((sale) => typeof sale.price === "number");
 }
@@ -154,7 +156,21 @@ const DISCLAIMERS = {
   broad: "No sales matched this card's specific insert or set, so this estimate is based on a broader search (same player/year/brand, any set or parallel) and may not reflect this specific card's value.",
   crossSet:
     "No sales matched this card's specific set/insert name, but real sales of the same player at this exact print run were found under a different release name -- this may be the same parallel sold under a different listing title, or it may be a different product that happens to share a print run. Double-check a sample listing before relying on this price.",
+  crossSetVerified:
+    "No sales matched this card's specific set/insert name, but this card's own photo was compared against photos of the matching sold listings and confirmed to show the same design and parallel, just listed under a different set name.",
+  broadVerified:
+    "No sales matched this card's specific insert or set, so this estimate is based on a broader search -- but this card's own photo was compared against each comp's photo and confirmed to show the same underlying card product, even though some may be a different parallel color or print run.",
 };
+
+// Only trusted for the loosest-matched tiers (crossSet, broad) -- see
+// visualMatch.js for why the exact/set tiers don't need this. Returns the
+// comps unchanged when a visual check can't run at all (no photo, no API
+// key, a failed request), so "couldn't check" falls back to trusting the
+// text match rather than being treated the same as "checked and rejected".
+async function visuallyConfirm(comps, card, { requireSameParallel = true } = {}) {
+  const verified = await filterCompsByVisualMatch(card.photoFilename, comps, { requireSameParallel });
+  return verified === null ? { comps, verified: false } : { comps: verified, verified: true };
+}
 
 function summarize(comps, query, tier) {
   const wasScaled = tier === "set" && comps.some((c) => c.printRun);
@@ -219,7 +235,10 @@ export async function getTheCardApiPriceEstimate(card) {
       const crossSetComps = applyFilters(await fetchSales(crossSetQuery, apiKey), card);
       const matched = crossSetComps.filter((c) => extractPrintRun(c.title) === cardPrintRun);
       if (matched.length > 0) {
-        return summarize(matched, crossSetQuery, "crossSet");
+        const { comps: confirmed, verified } = await visuallyConfirm(matched, card, { requireSameParallel: true });
+        if (confirmed.length > 0) {
+          return summarize(confirmed, crossSetQuery, verified ? "crossSetVerified" : "crossSet");
+        }
       }
     }
   }
@@ -237,7 +256,10 @@ export async function getTheCardApiPriceEstimate(card) {
   if (broadQuery !== exactQuery && broadQuery !== setQuery) {
     const broadComps = applyFilters(await fetchSales(broadQuery, apiKey), card);
     if (broadComps.length > 0) {
-      return summarize(broadComps, broadQuery, "broad");
+      const { comps: confirmed, verified } = await visuallyConfirm(broadComps, card, { requireSameParallel: false });
+      if (confirmed.length > 0) {
+        return summarize(confirmed, broadQuery, verified ? "broadVerified" : "broad");
+      }
     }
   }
 
