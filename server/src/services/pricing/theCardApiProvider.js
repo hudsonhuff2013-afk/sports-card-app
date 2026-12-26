@@ -1,4 +1,10 @@
-import { buildSearchQuery, buildExactQueryCandidates, buildSetSearchQuery, buildBroadSearchQuery } from "./buildQuery.js";
+import {
+  buildSearchQuery,
+  buildExactQueryCandidates,
+  buildCrossSetQuery,
+  buildSetSearchQuery,
+  buildBroadSearchQuery,
+} from "./buildQuery.js";
 import { ebaySoldSearchUrl } from "./ebaySoldLink.js";
 
 const BASE_URL = "https://www.thecardapi.com/api/v1/market/sales";
@@ -125,13 +131,19 @@ async function fetchSales(query, apiKey) {
   }
   const { data: sales = [] } = await res.json();
   return sales
-    .filter((sale) => typeof sale.price_usd === "number" || typeof sale.price === "number")
     .map((sale) => ({
       title: sale.title,
-      price: sale.price_usd ?? sale.price,
+      // An "accepted offer" sale (negotiated, not the listed price) often
+      // comes back with price/price_usd both null, even though it's a real
+      // completed transaction -- about 1 in 8 real comps in a spot-check.
+      // original_price (the pre-offer asking price) is the only number
+      // available for those, so it's used as an approximation rather than
+      // silently discarding a genuine sale.
+      price: sale.price_usd ?? sale.price ?? sale.original_price,
       date: sale.sale_date,
       url: sale.listing_url,
-    }));
+    }))
+    .filter((sale) => typeof sale.price === "number");
 }
 
 const DISCLAIMERS = {
@@ -140,6 +152,8 @@ const DISCLAIMERS = {
   setScaled:
     "No sales matched this exact print run, so comps from other print runs of the same insert/player were scaled by rarity (price scales roughly inversely with print run for this product) to approximate this card's specific parallel.",
   broad: "No sales matched this card's specific insert or set, so this estimate is based on a broader search (same player/year/brand, any set or parallel) and may not reflect this specific card's value.",
+  crossSet:
+    "No sales matched this card's specific set/insert name, but real sales of the same player at this exact print run were found under a different release name -- this may be the same parallel sold under a different listing title, or it may be a different product that happens to share a print run. Double-check a sample listing before relying on this price.",
 };
 
 function summarize(comps, query, tier) {
@@ -191,6 +205,22 @@ export async function getTheCardApiPriceEstimate(card) {
     const matched = cardPrintRun ? comps.filter((c) => extractPrintRun(c.title) === cardPrintRun) : comps;
     if (matched.length > 0) {
       return summarize(matched, candidateQuery, "exact");
+    }
+  }
+
+  // One more attempt before giving up on an exact match: drop the set name
+  // entirely but keep the print run. This is only safe as its own cautious
+  // tier (not folded into "exact" above) -- see buildCrossSetQuery's comment
+  // for why a print-run-only match outside the known set can't be trusted
+  // as confidently as one that also matched the set name.
+  if (cardPrintRun) {
+    const crossSetQuery = buildCrossSetQuery(card);
+    if (crossSetQuery && !exactCandidates.includes(crossSetQuery)) {
+      const crossSetComps = applyFilters(await fetchSales(crossSetQuery, apiKey), card);
+      const matched = crossSetComps.filter((c) => extractPrintRun(c.title) === cardPrintRun);
+      if (matched.length > 0) {
+        return summarize(matched, crossSetQuery, "crossSet");
+      }
     }
   }
 

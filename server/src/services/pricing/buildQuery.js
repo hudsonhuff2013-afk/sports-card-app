@@ -37,12 +37,15 @@ function normalizeQuery(str) {
     .trim();
 }
 
-// Note: "patch"/"relic" is deliberately NOT injected as a search term here,
-// even when card.isRelic is true. Real listings are titled inconsistently
-// ("Patch", "Jersey", "Relic", "Swatch", "MEM"...), so adding a literal word
-// to the full-text query narrows recall sharply. Relic/patch matching is
-// handled by post-fetch filtering (see filterByPatchMatch in the provider),
-// which checks all of those synonyms against results already found.
+// Note: "patch"/"relic", "RC" (rookie), and "auto" are deliberately NOT
+// injected as search terms here, even when the corresponding card flag is
+// true. Real listings are titled inconsistently (a rookie card may say
+// "Rookie Card", "RC", or nothing at all; an autograph may say "auto",
+// "Autograph", "Signed", or "AU"), so requiring any one literal word in the
+// full-text query can zero out real matches that use different wording.
+// All of these are instead handled by post-fetch filtering (see
+// filterByPatchMatch/filterByAutoMatch in the provider), which checks every
+// known synonym against results already found rather than gambling on one.
 export function buildSearchQuery(card) {
   const parts = [
     normalizeYearForSearch(card.year),
@@ -51,8 +54,6 @@ export function buildSearchQuery(card) {
     card.playerName,
     card.cardNumber,
     cleanParallelForSearch(card.parallel),
-    card.isRookie ? "RC" : "",
-    card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
   return normalizeQuery(parts.join(" "));
@@ -98,17 +99,21 @@ function primaryPlayerName(playerName) {
 // A priority-ordered list of candidate queries for the "exact" tier, each
 // relaxing one more field that AI photo-identification sometimes gets
 // locally wrong (card number, parallel color, a verbose/unabbreviated set
-// name) -- while always keeping the player name and the print run, since
-// those are both reliable and the main drivers of a numbered card's value.
-// The caller should use the first candidate that returns real matches,
-// rather than always falling back to the full (least forgiving) query.
+// name) -- while always keeping the player name, the print run, and at
+// least some form of the set name. The set name is never dropped entirely
+// here: different products can share a player and even a coincidental print
+// run (e.g. a numbered parallel from an unrelated "Topps Now" release vs.
+// the card's actual "Topps Merlin" set), so a query with no set name at all
+// risks confidently reporting a wrong product's price as this card's own --
+// better to fall through to the explicitly-labeled broader tier than to
+// mislabel that as "exact". The caller should use the first candidate that
+// returns real matches, rather than always falling back to the full (least
+// forgiving) query.
 export function buildExactQueryCandidates(card) {
   const year = normalizeYearForSearch(card.year);
-  const flags = [
-    card.isRookie ? "RC" : "",
-    card.isAutograph ? "auto" : "",
-    card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
-  ].filter(Boolean);
+  const flags = [card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : ""].filter(
+    Boolean
+  );
   const fullParallel = cleanParallelForSearch(card.parallel);
   const bareParallel = printRunOnly(card.parallel);
   const join = (parts) => normalizeQuery(parts.filter(Boolean).join(" "));
@@ -121,10 +126,29 @@ export function buildExactQueryCandidates(card) {
     join([year, card.brand, card.setName, card.playerName, bareParallel, ...flags]),
     join([year, card.brand, card.setName, primaryPlayer, bareParallel, ...flags]),
     join([year, card.brand, setNameHalfPrefix(card.setName), primaryPlayer, bareParallel, ...flags]),
-    join([year, card.brand, primaryPlayer, bareParallel, ...flags]),
   ];
 
   return [...new Set(candidates.filter(Boolean))];
+}
+
+// A single looser query that drops the set name entirely but still keeps the
+// exact print run. Sometimes this is genuinely the same parallel sold under
+// a related/differently-labeled release (e.g. a Topps Chrome UEFA parallel
+// showing up under several sub-brand names); other times it's a pure
+// coincidence (a different, unrelated product that happens to share a
+// player and print run). Because it can't be told apart reliably, this is
+// deliberately NOT part of buildExactQueryCandidates/the "exact" tier -- the
+// caller should label results from this query with a distinct, more
+// cautious disclaimer rather than calling them exact.
+export function buildCrossSetQuery(card) {
+  const year = normalizeYearForSearch(card.year);
+  const flags = [card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : ""].filter(
+    Boolean
+  );
+  const bareParallel = printRunOnly(card.parallel);
+  const primaryPlayer = primaryPlayerName(card.playerName);
+  if (!bareParallel) return "";
+  return normalizeQuery([year, card.brand, primaryPlayer, bareParallel, ...flags].filter(Boolean).join(" "));
 }
 
 // Mid-tier fallback: drops the exact parallel/card number (which often
@@ -137,8 +161,6 @@ export function buildSetSearchQuery(card) {
     card.brand,
     card.setName,
     card.playerName,
-    card.isRookie ? "RC" : "",
-    card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
   return normalizeQuery(parts.join(" "));
@@ -152,8 +174,6 @@ export function buildBroadSearchQuery(card) {
     normalizeYearForSearch(card.year),
     card.brand,
     card.playerName,
-    card.isRookie ? "RC" : "",
-    card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
   return normalizeQuery(parts.join(" "));
