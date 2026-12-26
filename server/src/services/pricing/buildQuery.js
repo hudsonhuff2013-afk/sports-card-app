@@ -43,6 +43,58 @@ export function buildSearchQuery(card) {
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+// Just the print run ("/275"), no color/variant word. A parallel's color
+// name is judged from a photo and is genuinely unreliable (warm lighting can
+// make "Yellow" read as "Gold", for example), but the print run is printed
+// on the card as a plain number and is far more trustworthy -- so it's worth
+// keeping even when we give up on the color word matching real listings.
+function printRunOnly(parallel) {
+  const match = /\/\s*(\d{1,4})/.exec(parallel ?? "");
+  return match ? `/${match[1]}` : "";
+}
+
+// A set name like "Stadium Club Chrome UEFA Champions League" is accurate
+// but sellers usually abbreviate the competition/league part ("UEFA", "UCL",
+// or nothing at all), so requiring every word to appear can zero out a
+// search that would otherwise find real matches. Trimming to roughly the
+// first half of the words keeps the stable "flagship" part of the name
+// (e.g. "Stadium Club Chrome") while dropping the part most likely to be
+// phrased differently by a real listing.
+function setNameHalfPrefix(setName) {
+  const words = (setName ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return setName ?? "";
+  return words.slice(0, Math.ceil(words.length / 2)).join(" ");
+}
+
+// A priority-ordered list of candidate queries for the "exact" tier, each
+// relaxing one more field that AI photo-identification sometimes gets
+// locally wrong (card number, parallel color, a verbose/unabbreviated set
+// name) -- while always keeping the player name and the print run, since
+// those are both reliable and the main drivers of a numbered card's value.
+// The caller should use the first candidate that returns real matches,
+// rather than always falling back to the full (least forgiving) query.
+export function buildExactQueryCandidates(card) {
+  const year = normalizeYearForSearch(card.year);
+  const flags = [
+    card.isRookie ? "RC" : "",
+    card.isAutograph ? "auto" : "",
+    card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
+  ].filter(Boolean);
+  const fullParallel = cleanParallelForSearch(card.parallel);
+  const bareParallel = printRunOnly(card.parallel);
+  const join = (parts) => parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+
+  const candidates = [
+    join([year, card.brand, card.setName, card.playerName, card.cardNumber, fullParallel, ...flags]),
+    join([year, card.brand, card.setName, card.playerName, fullParallel, ...flags]),
+    join([year, card.brand, card.setName, card.playerName, bareParallel, ...flags]),
+    join([year, card.brand, setNameHalfPrefix(card.setName), card.playerName, bareParallel, ...flags]),
+    join([year, card.brand, card.playerName, bareParallel, ...flags]),
+  ];
+
+  return [...new Set(candidates.filter(Boolean))];
+}
+
 // Mid-tier fallback: drops the exact parallel/card number (which often
 // includes a specific color name or print run the user didn't enter verbatim)
 // but keeps the insert/set name, so results stay within the same product

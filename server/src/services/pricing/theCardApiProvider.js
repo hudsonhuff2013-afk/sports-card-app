@@ -1,4 +1,4 @@
-import { buildSearchQuery, buildSetSearchQuery, buildBroadSearchQuery } from "./buildQuery.js";
+import { buildSearchQuery, buildExactQueryCandidates, buildSetSearchQuery, buildBroadSearchQuery } from "./buildQuery.js";
 import { ebaySoldSearchUrl } from "./ebaySoldLink.js";
 
 const BASE_URL = "https://www.thecardapi.com/api/v1/market/sales";
@@ -171,21 +171,30 @@ export async function getTheCardApiPriceEstimate(card) {
     throw Object.assign(new Error("THECARDAPI_KEY is not set on the server."), { statusCode: 503 });
   }
 
-  const exactQuery = buildSearchQuery(card);
-  const exactComps = applyFilters(await fetchSales(exactQuery, apiKey), card);
-  // "Exact" must mean exact: if this card has a known print run, a comp has
-  // to match that same print run to count. Without this, a /99 sale could
-  // get averaged in at face value (no rarity scaling -- that only happens in
-  // the broader "set" tier below) under the "exact" label, silently passing
-  // off a different parallel's price as this card's own.
+  // A single rigid "exact" query is fragile: AI photo-identification can get
+  // a card number or a parallel's color name locally wrong (a "Yellow"
+  // parallel photographed under warm light can easily read as "Gold"), and
+  // a fully-spelled-out set name ("... UEFA Champions League") often doesn't
+  // match how sellers actually abbreviate it in listing titles. Each
+  // candidate below relaxes one more of those unreliable fields while always
+  // keeping the player name and print run, so a wrong color guess doesn't
+  // cause a real sale of the exact same card to be missed entirely.
   const cardPrintRun = extractPrintRun(card.parallel);
-  const exactMatchedComps = cardPrintRun
-    ? exactComps.filter((c) => extractPrintRun(c.title) === cardPrintRun)
-    : exactComps;
-  if (exactMatchedComps.length > 0) {
-    return summarize(exactMatchedComps, exactQuery, "exact");
+  const exactCandidates = buildExactQueryCandidates(card);
+  for (const candidateQuery of exactCandidates) {
+    const comps = applyFilters(await fetchSales(candidateQuery, apiKey), card);
+    // "Exact" must mean exact: if this card has a known print run, a comp has
+    // to match that same print run to count. Without this, a /99 sale could
+    // get averaged in at face value (no rarity scaling -- that only happens in
+    // the broader "set" tier below) under the "exact" label, silently passing
+    // off a different parallel's price as this card's own.
+    const matched = cardPrintRun ? comps.filter((c) => extractPrintRun(c.title) === cardPrintRun) : comps;
+    if (matched.length > 0) {
+      return summarize(matched, candidateQuery, "exact");
+    }
   }
 
+  const exactQuery = buildSearchQuery(card);
   const setQuery = buildSetSearchQuery(card);
   if (setQuery !== exactQuery) {
     const setComps = applyFilters(await fetchSales(setQuery, apiKey), card);
