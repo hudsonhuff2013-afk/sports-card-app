@@ -22,6 +22,21 @@ function cleanParallelForSearch(parallel) {
   return word ? `${word} /${printRun}` : `/${printRun}`;
 }
 
+// Real listing titles are written in plain ASCII far more often than not --
+// an identified player name with an accent ("Suárez") can fail to match
+// listings that spell it "Suarez", and a compound proper noun an AI writes
+// as one capitalized word ("LaLiga") rarely matches real listings, which
+// almost always write it as separate words ("La Liga"). Both are applied to
+// every assembled query so neither silently zeroes out a real match.
+function normalizeQuery(str) {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 // Note: "patch"/"relic" is deliberately NOT injected as a search term here,
 // even when card.isRelic is true. Real listings are titled inconsistently
 // ("Patch", "Jersey", "Relic", "Swatch", "MEM"...), so adding a literal word
@@ -40,17 +55,21 @@ export function buildSearchQuery(card) {
     card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
-  return parts.join(" ").replace(/\s+/g, " ").trim();
+  return normalizeQuery(parts.join(" "));
 }
 
 // Just the print run ("/275"), no color/variant word. A parallel's color
 // name is judged from a photo and is genuinely unreliable (warm lighting can
 // make "Yellow" read as "Gold", for example), but the print run is printed
 // on the card as a plain number and is far more trustworthy -- so it's worth
-// keeping even when we give up on the color word matching real listings.
+// keeping even when we give up on the color word matching real listings. If
+// there's no print run at all (a text-only insert name like "Flashback
+// Anthology" rather than a numbered parallel), there's no unreliable color
+// word to drop in the first place, so the full cleaned text is kept instead
+// of being emptied out.
 function printRunOnly(parallel) {
   const match = /\/\s*(\d{1,4})/.exec(parallel ?? "");
-  return match ? `/${match[1]}` : "";
+  return match ? `/${match[1]}` : cleanParallelForSearch(parallel);
 }
 
 // A set name like "Stadium Club Chrome UEFA Champions League" is accurate
@@ -64,6 +83,16 @@ function setNameHalfPrefix(setName) {
   const words = (setName ?? "").trim().split(/\s+/).filter(Boolean);
   if (words.length <= 1) return setName ?? "";
   return words.slice(0, Math.ceil(words.length / 2)).join(" ");
+}
+
+// A multi-player card ("Messi / Luis Suárez / Lamine Yamal / Lewandowski")
+// requiring every listed name to appear is rarely satisfiable -- real
+// listings often name only some of the players, abbreviate a surname-only
+// player to just their surname ("Suarez" rather than "Luis Suarez"), or
+// order them differently. The first-listed player alone is usually enough
+// to find real comps for the whole card.
+function primaryPlayerName(playerName) {
+  return (playerName ?? "").split("/")[0].trim();
 }
 
 // A priority-ordered list of candidate queries for the "exact" tier, each
@@ -82,14 +111,17 @@ export function buildExactQueryCandidates(card) {
   ].filter(Boolean);
   const fullParallel = cleanParallelForSearch(card.parallel);
   const bareParallel = printRunOnly(card.parallel);
-  const join = (parts) => parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const join = (parts) => normalizeQuery(parts.filter(Boolean).join(" "));
+
+  const primaryPlayer = primaryPlayerName(card.playerName);
 
   const candidates = [
     join([year, card.brand, card.setName, card.playerName, card.cardNumber, fullParallel, ...flags]),
     join([year, card.brand, card.setName, card.playerName, fullParallel, ...flags]),
     join([year, card.brand, card.setName, card.playerName, bareParallel, ...flags]),
-    join([year, card.brand, setNameHalfPrefix(card.setName), card.playerName, bareParallel, ...flags]),
-    join([year, card.brand, card.playerName, bareParallel, ...flags]),
+    join([year, card.brand, card.setName, primaryPlayer, bareParallel, ...flags]),
+    join([year, card.brand, setNameHalfPrefix(card.setName), primaryPlayer, bareParallel, ...flags]),
+    join([year, card.brand, primaryPlayer, bareParallel, ...flags]),
   ];
 
   return [...new Set(candidates.filter(Boolean))];
@@ -109,7 +141,7 @@ export function buildSetSearchQuery(card) {
     card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
-  return parts.join(" ").replace(/\s+/g, " ").trim();
+  return normalizeQuery(parts.join(" "));
 }
 
 // Broader fallback used when the exact search (including set/insert name and
@@ -124,5 +156,5 @@ export function buildBroadSearchQuery(card) {
     card.isAutograph ? "auto" : "",
     card.isGraded && card.gradingCompany ? `${card.gradingCompany} ${card.grade}` : "",
   ].filter(Boolean);
-  return parts.join(" ").replace(/\s+/g, " ").trim();
+  return normalizeQuery(parts.join(" "));
 }
