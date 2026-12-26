@@ -22,59 +22,65 @@ export function isTheCardApiConfigured() {
 }
 
 // Grading status massively affects price (a raw card and a PSA 10 of the
-// same card can differ by 10-100x), so comps that don't match the card's
-// grading state are filtered out before averaging. Falls back to the full
-// set if filtering would leave nothing.
+// same card can differ by 10-100x). A mismatch here isn't a minor wording
+// difference to shrug off -- it means these comps are pricing a different
+// product entirely, so (unlike the query-building filters elsewhere) this
+// does NOT fall back to the unfiltered list when nothing matches. "Nothing
+// matches this card's actual grading state" should mean "this tier has no
+// usable comps for this card" -- forcing the caller to fall through to a
+// broader tier (or honestly report no data) -- not "silently price a raw
+// card off PSA 10 sales, or vice versa."
 function filterByGradeMatch(comps, card) {
-  let filtered;
   if (card.isGraded && card.gradingCompany && card.grade) {
     const needle = `${card.gradingCompany} ${card.grade}`.toLowerCase();
-    filtered = comps.filter((c) => c.title.toLowerCase().includes(needle));
-  } else {
-    filtered = comps.filter((c) => !GRADING_MENTION.test(c.title));
+    return comps.filter((c) => c.title.toLowerCase().includes(needle));
   }
-  return filtered.length > 0 ? filtered : comps;
+  return comps.filter((c) => !GRADING_MENTION.test(c.title));
 }
 
 // Parallels (Refractors, Prizm colors, etc.) can be worth many times the
-// base card, so if the card has no parallel noted, exclude comps that look
-// like a parallel to avoid skewing the base-card estimate upward.
+// base card. Same reasoning as filterByGradeMatch above: no fallback to the
+// unfiltered list, since averaging parallel prices into a base-card estimate
+// (or vice versa) isn't a reasonable approximation, it's pricing a different
+// card.
 function filterByParallelMatch(comps, card) {
   if (card.parallel) return comps;
-  const filtered = comps.filter((c) => !PARALLEL_MENTION.test(c.title));
-  return filtered.length > 0 ? filtered : comps;
+  return comps.filter((c) => !PARALLEL_MENTION.test(c.title));
 }
 
 // A relic/patch card and a plain base card of the same player/year are
 // different products with very different values -- a broadened search must
 // not let cheap base commons dilute the average for a patch card, or let
-// expensive patches inflate the estimate for a plain base card.
+// expensive patches inflate the estimate for a plain base card. Same
+// reasoning as above: no fallback to the unfiltered list.
 function filterByPatchMatch(comps, card) {
-  const filtered = card.isRelic
+  return card.isRelic
     ? comps.filter((c) => PATCH_MENTION.test(c.title))
     : comps.filter((c) => !PATCH_MENTION.test(c.title));
-  return filtered.length > 0 ? filtered : comps;
 }
 
 // Same idea for autographs -- a signed card is typically worth far more.
+// This one matters most: an autographed, numbered rookie card has
+// essentially nothing in common, price-wise, with a plain base card or an
+// unnumbered insert of the same player -- falling back to "use whatever was
+// found anyway" here is how a /25 autograph ends up priced off a $3 base
+// card. No fallback to the unfiltered list.
 function filterByAutoMatch(comps, card) {
-  const filtered = card.isAutograph
+  return card.isAutograph
     ? comps.filter((c) => AUTO_MENTION.test(c.title))
     : comps.filter((c) => !AUTO_MENTION.test(c.title));
-  return filtered.length > 0 ? filtered : comps;
 }
 
 // If the card is a numbered parallel (e.g. "/25"), a broadened search should
-// prefer other numbered-parallel sales over unnumbered base-card sales --
-// base commons of the same insert can sell for a fraction of any numbered
-// parallel, which would otherwise drag the estimate down hard. We can't
-// always match the exact print run, but matching "is numbered at all" is a
-// meaningful signal on its own.
+// only use other numbered-parallel sales, never unnumbered base-card sales --
+// base commons of the same insert can sell for a tiny fraction of any
+// numbered parallel. We can't always match the exact print run, but matching
+// "is numbered at all" is a meaningful signal on its own. No fallback to the
+// unfiltered list, for the same reason as filterByAutoMatch above.
 function filterByNumberedMatch(comps, card) {
   const cardIsNumbered = /\d/.test(card.parallel ?? "");
   if (!cardIsNumbered) return comps;
-  const filtered = comps.filter((c) => NUMBERED_MENTION.test(c.title));
-  return filtered.length > 0 ? filtered : comps;
+  return comps.filter((c) => NUMBERED_MENTION.test(c.title));
 }
 
 function applyFilters(comps, card) {
