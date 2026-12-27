@@ -162,26 +162,36 @@ const DISCLAIMERS = {
   broad: "No sales matched this card's specific insert or set, so this estimate is based on a broader search (same player/year/brand, any set or parallel) and may not reflect this specific card's value.",
   crossSet:
     "No sales matched this card's specific set/insert name, but real sales of the same player at this exact print run were found under a different release name -- this may be the same parallel sold under a different listing title, or it may be a different product that happens to share a print run. Double-check a sample listing before relying on this price.",
-  crossSetVerified:
-    "No sales matched this card's specific set/insert name, but this card's own photo was compared against photos of the matching sold listings and confirmed to show the same design and parallel, just listed under a different set name.",
-  broadVerified:
-    "No sales matched this card's specific insert or set, so this estimate is based on a broader search -- but this card's own photo was compared against each comp's photo and confirmed to show the same underlying card product, even though some may be a different parallel color or print run.",
 };
 
-// Only trusted for the loosest-matched tiers (crossSet, broad) -- see
-// visualMatch.js for why the exact/set tiers don't need this. Returns the
-// comps unchanged when a visual check can't run at all (no photo, no API
-// key, a failed request), so "couldn't check" falls back to trusting the
-// text match rather than being treated the same as "checked and rejected".
+// Appended to a tier's base disclaimer whenever a photo check actually ran
+// (as opposed to being skipped for lack of a photo/API key). sameParallel is
+// used by tiers that require an exact color/pattern match (set, crossSet);
+// sameProduct by the one tier (broad) that's deliberately looser and only
+// requires the same underlying product.
+const VERIFIED_SUFFIX = {
+  sameParallel:
+    " This card's own photo was compared against each comp's photo and confirmed to show the same design and parallel.",
+  sameProduct:
+    " This card's own photo was compared against each comp's photo and confirmed to show the same underlying card product, even though some may be a different parallel color or print run.",
+};
+
+// Only trusted for the loosest-matched tiers (set, crossSet, broad) -- see
+// visualMatch.js for why the plain "exact" tier doesn't need this. Returns
+// the comps unchanged when a visual check can't run at all (no photo, no
+// API key, a failed request), so "couldn't check" falls back to trusting
+// the text match rather than being treated the same as "checked and rejected".
 async function visuallyConfirm(comps, card, { requireSameParallel = true } = {}) {
   const verified = await filterCompsByVisualMatch(card.photoFilename, comps, { requireSameParallel });
   return verified === null ? { comps, verified: false } : { comps: verified, verified: true };
 }
 
-function summarize(comps, query, tier) {
+function summarize(comps, query, tier, { verified = false, requireSameParallel = true } = {}) {
   const wasScaled = tier === "set" && comps.some((c) => c.printRun);
   const prices = comps.map((c) => c.estimatedPrice ?? c.price).sort((a, b) => a - b);
   const average = prices.reduce((a, b) => a + b, 0) / prices.length;
+  const base = wasScaled ? DISCLAIMERS.setScaled : DISCLAIMERS[tier];
+  const suffix = verified ? VERIFIED_SUFFIX[requireSameParallel ? "sameParallel" : "sameProduct"] : "";
   return {
     source: "thecardapi-sold",
     query,
@@ -190,7 +200,7 @@ function summarize(comps, query, tier) {
     high: Number(prices[prices.length - 1].toFixed(2)),
     comps,
     verifyUrl: ebaySoldSearchUrl(query),
-    disclaimer: wasScaled ? DISCLAIMERS.setScaled : DISCLAIMERS[tier],
+    disclaimer: base + suffix,
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -243,7 +253,7 @@ export async function getTheCardApiPriceEstimate(card) {
       if (matched.length > 0) {
         const { comps: confirmed, verified } = await visuallyConfirm(matched, card, { requireSameParallel: true });
         if (confirmed.length > 0) {
-          return summarize(confirmed, crossSetQuery, verified ? "crossSetVerified" : "crossSet");
+          return summarize(confirmed, crossSetQuery, "crossSet", { verified, requireSameParallel: true });
         }
       }
     }
@@ -254,7 +264,17 @@ export async function getTheCardApiPriceEstimate(card) {
   if (setQuery !== exactQuery) {
     const setComps = applyFilters(await fetchSales(setQuery, apiKey), card);
     if (setComps.length > 0) {
-      return summarize(scaleByPrintRun(setComps, card), setQuery, "set");
+      // This query drops the parallel/color entirely to find other print
+      // runs of the same insert to scale -- but a set with several
+      // different-colored parallels (common for Prizm/refractor-style
+      // products) can turn up a genuinely different color than this card's
+      // own, which print-run scaling has no way to detect (it only reads
+      // the print-run number, not the color word). A photo check catches
+      // that the way the "set" tier's own text query can't.
+      const { comps: confirmed, verified } = await visuallyConfirm(setComps, card, { requireSameParallel: true });
+      if (confirmed.length > 0) {
+        return summarize(scaleByPrintRun(confirmed, card), setQuery, "set", { verified, requireSameParallel: true });
+      }
     }
   }
 
@@ -264,7 +284,7 @@ export async function getTheCardApiPriceEstimate(card) {
     if (broadComps.length > 0) {
       const { comps: confirmed, verified } = await visuallyConfirm(broadComps, card, { requireSameParallel: false });
       if (confirmed.length > 0) {
-        return summarize(confirmed, broadQuery, verified ? "broadVerified" : "broad");
+        return summarize(confirmed, broadQuery, "broad", { verified, requireSameParallel: false });
       }
     }
   }
