@@ -22,41 +22,50 @@ export function isTheCardApiConfigured() {
 }
 
 // Grading status massively affects price (a raw card and a PSA 10 of the
-// same card can differ by 10-100x). A mismatch here isn't a minor wording
-// difference to shrug off -- it means these comps are pricing a different
-// product entirely, so (unlike the query-building filters elsewhere) this
-// does NOT fall back to the unfiltered list when nothing matches. "Nothing
-// matches this card's actual grading state" should mean "this tier has no
-// usable comps for this card" -- forcing the caller to fall through to a
-// broader tier (or honestly report no data) -- not "silently price a raw
-// card off PSA 10 sales, or vice versa."
+// same card can differ by 10-100x). When THIS card is graded, a mismatch
+// isn't a minor wording difference to shrug off -- pricing a PSA 10 off raw
+// sales (or an ungraded guess off a different grade's sales) is pricing a
+// different product entirely, so that direction never falls back to the
+// unfiltered list. But the reverse -- this card is ungraded/raw, and the
+// real sold listings found all happen to mention a grade -- is common (a
+// large share of tracked completed sales for many cards are graded
+// submissions) and was turning "no exact grade to exclude" into "no data at
+// all" for plenty of perfectly ordinary ungraded cards. That direction DOES
+// fall back, since some real same-card sales (even if several are graded)
+// beat reporting nothing.
 function filterByGradeMatch(comps, card) {
   if (card.isGraded && card.gradingCompany && card.grade) {
     const needle = `${card.gradingCompany} ${card.grade}`.toLowerCase();
     return comps.filter((c) => c.title.toLowerCase().includes(needle));
   }
-  return comps.filter((c) => !GRADING_MENTION.test(c.title));
+  const filtered = comps.filter((c) => !GRADING_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
 }
 
 // Parallels (Refractors, Prizm colors, etc.) can be worth many times the
-// base card. Same reasoning as filterByGradeMatch above: no fallback to the
-// unfiltered list, since averaging parallel prices into a base-card estimate
-// (or vice versa) isn't a reasonable approximation, it's pricing a different
+// base card. Same asymmetry as filterByGradeMatch: this only applies when
+// the card has NO parallel noted (a plain base card), so there's no
+// "mispricing a specific parallel" direction to protect here -- falling
+// back to the unfiltered list when every found comp happens to look like a
+// parallel is reasonable rather than reporting no data for an ordinary base
 // card.
 function filterByParallelMatch(comps, card) {
   if (card.parallel) return comps;
-  return comps.filter((c) => !PARALLEL_MENTION.test(c.title));
+  const filtered = comps.filter((c) => !PARALLEL_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
 }
 
 // A relic/patch card and a plain base card of the same player/year are
-// different products with very different values -- a broadened search must
-// not let cheap base commons dilute the average for a patch card, or let
-// expensive patches inflate the estimate for a plain base card. Same
-// reasoning as above: no fallback to the unfiltered list.
+// different products with very different values. Same asymmetry as
+// filterByGradeMatch: when this card IS a relic, no fallback (pricing a
+// patch card off base-card sales is pricing a different product). When
+// it's NOT a relic (the common case) and every found comp happens to
+// mention a patch/relic, fall back rather than report no data for an
+// ordinary non-relic card.
 function filterByPatchMatch(comps, card) {
-  return card.isRelic
-    ? comps.filter((c) => PATCH_MENTION.test(c.title))
-    : comps.filter((c) => !PATCH_MENTION.test(c.title));
+  if (card.isRelic) return comps.filter((c) => PATCH_MENTION.test(c.title));
+  const filtered = comps.filter((c) => !PATCH_MENTION.test(c.title));
+  return filtered.length > 0 ? filtered : comps;
 }
 
 // Same idea for autographs -- a signed card is typically worth far more.
