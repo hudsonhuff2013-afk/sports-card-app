@@ -86,6 +86,27 @@ function setNameHalfPrefix(setName) {
   return words.slice(0, Math.ceil(words.length / 2)).join(" ");
 }
 
+// Beyond just trimming to "roughly half" the words, a recurring class of
+// words gets dropped by real sellers almost universally regardless of
+// position in the set name: the specific competition/league a licensed
+// product is branded for ("La Liga", "UEFA Champions League", "Premier
+// League"...), and a descriptive subtitle after a dash (e.g. "Colecciones
+// Este La Liga - Ultimos Fichajes" sellers list as just "Colecciones Este").
+// setNameHalfPrefix's word-count heuristic doesn't reliably catch this --
+// "La Liga" can fall in the kept first half just as easily as the dropped
+// second half, depending on how many words come before it. This strips
+// those known phrases explicitly instead of guessing by position.
+const COMPETITION_OR_SUBTITLE_WORDS =
+  /\b(la\s*liga|uefa|champions\s*league|premier\s*league|serie\s*a|bundesliga|ligue\s*1|copa\s*del\s*rey|club\s*competitions?|ultimos\s*fichajes|liga\s*santander)\b/gi;
+
+function stripCompetitionWords(setName) {
+  return (setName ?? "")
+    .replace(COMPETITION_OR_SUBTITLE_WORDS, "")
+    .replace(/[-–—:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 // A multi-player card ("Messi / Luis Suárez / Lamine Yamal / Lewandowski")
 // requiring every listed name to appear is rarely satisfiable -- real
 // listings often name only some of the players, abbreviate a surname-only
@@ -119,6 +140,10 @@ export function buildExactQueryCandidates(card) {
   const join = (parts) => normalizeQuery(parts.filter(Boolean).join(" "));
 
   const primaryPlayer = primaryPlayerName(card.playerName);
+  // stripCompetitionWords needs to run on diacritic-normalized text (its
+  // patterns are plain ASCII, e.g. "ultimos" won't match "Últimos"), so this
+  // normalizes the set name before stripping rather than after.
+  const competitionStrippedSetName = stripCompetitionWords(normalizeQuery(card.setName ?? ""));
 
   const candidates = [
     join([year, card.brand, card.setName, card.playerName, card.cardNumber, fullParallel, ...flags]),
@@ -126,6 +151,7 @@ export function buildExactQueryCandidates(card) {
     join([year, card.brand, card.setName, card.playerName, bareParallel, ...flags]),
     join([year, card.brand, card.setName, primaryPlayer, bareParallel, ...flags]),
     join([year, card.brand, setNameHalfPrefix(card.setName), primaryPlayer, bareParallel, ...flags]),
+    join([year, card.brand, competitionStrippedSetName, primaryPlayer, bareParallel, ...flags]),
   ];
 
   return [...new Set(candidates.filter(Boolean))];
